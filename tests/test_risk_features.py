@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 
 from cdd_pipeline.risk_features import (
+    add_structuring_features,
     add_velocity_features,
     flag_high_value,
     summarise_accounts,
@@ -70,7 +71,9 @@ def test_account_summary_score_and_level(make_df):
         }
     ]
     calm = [{"transaction_id": "CALM", "account_id": "QUIET", "amount": 40.0}]
-    featured = add_velocity_features(flag_high_value(make_df(burst + big + calm)))
+    featured = add_structuring_features(
+        add_velocity_features(flag_high_value(make_df(burst + big + calm)))
+    )
     summary = {row["account_id"]: row for row in summarise_accounts(featured).collect()}
 
     assert summary["QUIET"]["risk_score"] == 0
@@ -80,3 +83,76 @@ def test_account_summary_score_and_level(make_df):
     assert summary["RISKY"]["velocity_alert_count"] == 2
     assert summary["RISKY"]["risk_score"] == 7
     assert summary["RISKY"]["risk_level"] == "MEDIUM"
+
+
+
+def test_near_threshold_band_boundaries(make_df):
+    df = make_df(
+        [
+            {"transaction_id": "LOW", "amount": 7999.99},
+            {"transaction_id": "BAND_START", "amount": 8000.0},
+            {"transaction_id": "BAND_END", "amount": 9999.99},
+            {"transaction_id": "HIGH", "amount": 10_000.0},
+        ]
+    )
+    flags = by_id(add_structuring_features(df), "is_near_threshold")
+    assert flags == {"LOW": False, "BAND_START": True, "BAND_END": True, "HIGH": False}
+
+
+def test_structuring_alert_on_third_near_threshold_in_24h(make_df):
+    rows = [
+        {"transaction_id": f"S{i}", "amount": 9_500.0, "timestamp": T0 + timedelta(hours=i * 4)}
+        for i in range(3)
+    ]
+    alerts = by_id(add_structuring_features(make_df(rows)), "is_structuring_alert")
+    assert alerts == {"S0": False, "S1": False, "S2": True}
+
+
+def test_near_threshold_transactions_far_apart_do_not_alert(make_df):
+    rows = [
+        {"transaction_id": f"S{i}", "amount": 9_500.0, "timestamp": T0 + timedelta(hours=i * 25)}
+        for i in range(4)
+    ]
+    result = add_structuring_features(make_df(rows))
+    assert not any(by_id(result, "is_structuring_alert").values())
+
+
+def test_small_amounts_never_count_as_structuring(make_df):
+    rows = [
+        {"transaction_id": f"S{i}", "amount": 500.0, "timestamp": T0 + timedelta(minutes=i)}
+        for i in range(6)
+    ]
+    result = add_structuring_features(make_df(rows))
+    assert not any(by_id(result, "is_structuring_alert").values())
+
+
+def test_structuring_is_counted_per_account(make_df):
+    rows = [
+        {
+            "transaction_id": f"S{i}",
+            "account_id": f"A{i % 2}",
+            "amount": 9_000.0,
+            "timestamp": T0 + timedelta(hours=i),
+        }
+        for i in range(4)
+    ]  # 4 near-threshold transactions, but only 2 per account
+    result = add_structuring_features(make_df(rows))
+    assert not any(by_id(result, "is_structuring_alert").values())
+
+
+def test_structuring_adds_to_account_risk_score(make_df):
+    rows = [
+        {
+            "transaction_id": f"S{i}",
+            "account_id": "SPLITTER",
+            "amount": 9_500.0,
+            "timestamp": T0 + timedelta(hours=i),
+        }
+        for i in range(4)
+    ]
+    featured = add_structuring_features(add_velocity_features(flag_high_value(make_df(rows))))
+    row = summarise_accounts(featured).collect()[0]
+    assert row["high_value_count"] == 0
+    assert row["structuring_alert_count"] == 2  # the 3rd and 4th transactions
+    assert row["risk_score"] == 8
+    assert row["risk_level"] == "MEDIUM"

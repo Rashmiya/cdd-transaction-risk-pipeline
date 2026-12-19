@@ -43,6 +43,7 @@ def generate_transactions(
     n_normal: int = 5000,
     n_high_value: int = 25,
     n_bursts: int = 5,
+    n_structuring: int = 1,
     seed: int = 42,
     start: datetime = datetime(2026, 11, 1),
 ) -> list[dict]:
@@ -91,6 +92,16 @@ def generate_transactions(
     duplicate = dict(rows[0])  # same transaction_id as an existing row
     rows.append(duplicate)
 
+    # Structuring: 4 amounts just below the high-value threshold within 12 hours on one account.
+    # A separate random generator is used so the data above stays exactly as before.
+    srng = random.Random(seed + 1)
+    candidates = [a for a in accounts if a not in burst_accounts]
+    for account in srng.sample(candidates, min(n_structuring, len(candidates))):
+        first = start + timedelta(seconds=srng.randint(0, 29 * 24 * 3600))
+        for _ in range(4):
+            when = first + timedelta(seconds=srng.randint(0, 12 * 3600))
+            rows.append(_row(next_id(), account, when, srng.uniform(8_500, 9_900), srng))
+            
     rng.shuffle(rows)
     return rows
 

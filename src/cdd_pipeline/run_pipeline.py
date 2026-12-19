@@ -7,7 +7,12 @@ import os
 from pyspark.sql import functions as F
 
 from cdd_pipeline.generate_data import generate_transactions, write_csv
-from cdd_pipeline.risk_features import add_velocity_features, flag_high_value, summarise_accounts
+from cdd_pipeline.risk_features import (
+    add_structuring_features,
+    add_velocity_features,
+    flag_high_value,
+    summarise_accounts,
+)
 from cdd_pipeline.schema import TIMESTAMP_FORMAT, TRANSACTION_SCHEMA
 from cdd_pipeline.spark_session import get_spark
 from cdd_pipeline.validation import validate_transactions
@@ -30,7 +35,7 @@ def run(input_path: str, output_dir: str) -> dict:
     valid, quarantine = validate_transactions(raw)
     valid.cache()
 
-    featured = add_velocity_features(flag_high_value(valid))
+    featured = add_structuring_features(add_velocity_features(flag_high_value(valid)))
     accounts = summarise_accounts(featured)
 
     valid.write.mode("overwrite").parquet(os.path.join(output_dir, "valid_transactions"))
