@@ -5,3 +5,4 @@ __pycache__/
 data/
 output/
 spark-warehouse/
+CLAUDE.md
